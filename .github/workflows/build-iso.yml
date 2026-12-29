@@ -1,0 +1,69 @@
+name: Build Ubuntu Enlightenment Remix ISO
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DISTRO_NAME: "Ubuntu Enlightenment Remix"
+  FLAVOR_ID: "ubuntu-enlightenment"
+  VERSION: "26.04"
+  CODENAME: "resolute"
+  ARCH: "amd64"
+  MIRROR_URL: "http://azure.archive.ubuntu.com/ubuntu/"
+
+jobs:
+  build-iso:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y live-build debootstrap ubuntu-keyring squashfs-tools xorriso
+          sudo ln -sf /usr/share/debootstrap/scripts/gutsy /usr/share/debootstrap/scripts/${{ env.CODENAME }}
+
+      - name: Set executable permissions on hooks
+        run: |
+          if ls config/hooks/live/*.hook.chroot 1> /dev/null 2>&1; then
+            chmod +x config/hooks/live/*.hook.chroot
+          fi
+
+      - name: Configure live-build (Ubuntu Standard Layout)
+        run: |
+          lb config \
+            --mode ubuntu \
+            --system live \
+            --distribution ${{ env.CODENAME }} \
+            --architectures ${{ env.ARCH }} \
+            --archive-areas "main restricted universe multiverse" \
+            --mirror-bootstrap "${{ env.MIRROR_URL }}" \
+            --mirror-chroot "${{ env.MIRROR_URL }}" \
+            --mirror-binary "${{ env.MIRROR_URL }}" \
+            --bootappend-live "boot=casper quiet splash" \
+            --iso-application "${{ env.DISTRO_NAME }}" \
+            --iso-publisher "${{ env.DISTRO_NAME }} Community" \
+            --iso-volume "${{ env.DISTRO_NAME }} ${{ env.VERSION }} ${{ env.ARCH }}" \
+            --image-name "${{ env.FLAVOR_ID }}-${{ env.VERSION }}-desktop"
+
+      - name: Build ISO image
+        run: sudo lb build
+
+      - name: Rename ISO and generate SHA256SUMS
+        run: |
+          ISO_FINAL="${{ env.FLAVOR_ID }}-${{ env.VERSION }}-desktop-${{ env.ARCH }}.iso"
+          mv *.iso "$ISO_FINAL"
+          sha256sum "$ISO_FINAL" > SHA256SUMS
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}-build.${{ github.run_number }}
+          name: "${{ env.DISTRO_NAME }} ${{ env.VERSION }} (Build #${{ github.run_number }})"
+          files: |
+            *.iso
+            SHA256SUMS
